@@ -198,4 +198,64 @@ get_adaptive_headers() {
     adaptive_headers "$@"
 }
 
+# ═══════════════════════════════════════════════════════════════════════════════
+#  §MODULE 5 — ADAPTIVE WAF THROTTLING
+#  Detects WAF presence from httpx output and engages Low & Slow mode.
+# ═══════════════════════════════════════════════════════════════════════════════
+export WAF_DETECTED=false
+export WAF_PROVIDER=""
+
+detect_waf_throttle() {
+    [[ -z "${TARGET_DIR:-}" ]] && return 0
+    local httpx_log="${TARGET_DIR}/tools_used/httpx.log"
+    [[ ! -s "$httpx_log" ]] && return 0
+
+    # WAF signature patterns (case-insensitive)
+    local -a waf_signatures=(
+        "cloudflare"
+        "akamai"
+        "incapsula"
+        "sucuri"
+        "imperva"
+        "aws.*shield"
+        "cloudfront"
+        "barracuda"
+        "f5.*big-ip"
+        "fortiweb"
+        "wallarm"
+        "modsecurity"
+        "wordfence"
+        "ddos-guard"
+    )
+
+    # Build combined regex
+    local waf_regex
+    waf_regex=$(printf "%s|" "${waf_signatures[@]}")
+    waf_regex=${waf_regex%|}
+
+    local detected_waf
+    detected_waf=$(grep -ioE "$waf_regex" "$httpx_log" 2>/dev/null | head -n 1 || true)
+
+    if [[ -n "$detected_waf" ]]; then
+        WAF_DETECTED=true
+        WAF_PROVIDER=$(echo "$detected_waf" | tr '[:lower:]' '[:upper:]')
+        export WAF_DETECTED WAF_PROVIDER
+
+        # Engage Low & Slow Mode
+        log WARN "[*] WAF Detected (${WAF_PROVIDER}). Engaging Low & Slow throttling."
+        hud_event "!" "WAF DETECTED: ${WAF_PROVIDER} — Throttling to stealth mode"
+
+        # Reduce rate limits globally
+        export RATE_LIMIT=20
+        export ADAPTIVE_DELAY=3
+        export JITTER_MIN=3
+        export JITTER_MAX=8
+        export THREADS=10
+
+        tg_send "🛡️ <b>WAF Detected: ${WAF_PROVIDER}</b>%0AEngaging Low & Slow mode%0ARate: <code>20 req/s</code>%0AJitter: <code>3-8s</code>%0AThreads: <code>10</code>" "WARN"
+    else
+        log OK "No WAF detected in httpx output. Proceeding at full speed."
+    fi
+}
+
 export FRAMEWORK_SOURCED=true

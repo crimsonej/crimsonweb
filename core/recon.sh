@@ -22,16 +22,34 @@ phase_recon() {
     mkdir -p "${TARGET_DIR}/websites" "${TARGET_DIR}/raw" "${TARGET_DIR}/tools_used" "${TARGET_DIR}/loot" 2>/dev/null || true
     # Check for existing results to resume/skip
     if [ -f "${TARGET_DIR}/${CURRENT_PHASE}_results.txt" ]; then
-        printf "  ${BCY}[?]${RST} Existing data found for this phase. [S]kip to next phase, [R]e-scan, or [A]ppend new results? (15s timeout) "
+        # Stop keyboard listener and HUD so they don't steal or redraw input
+        stop_control_listener 2>/dev/null || true
         [[ -n "${HUD_PID:-}" ]] && kill -STOP "$HUD_PID" 2>/dev/null || true
+
+        # Reset terminal mode and clear any junk from /dev/tty specifically
+        stty sane 2>/dev/null || true
+        if [[ -e /dev/tty ]]; then
+            while read -r -t 0.01 _junk < /dev/tty 2>/dev/null; do :; done
+        fi
+        printf "  ${BCY}[?]${RST} Existing data found for this phase. [S]kip to next phase, [R]e-scan, or [A]ppend new results? (15s timeout) "
         resume_choice=$(get_input "Existing data found for Phase ${CURRENT_PHASE}. [S]kip, [R]e-scan, or [A]ppend?" "S/R/A" 15)
-        [[ -z "$resume_choice" ]] && resume_choice="A"
+        
+        # Normalize: strip non-alphanumeric (like '['), lowercase, and keep first char
+        resume_choice=$(echo "${resume_choice:-r}" | tr -cd '[:alnum:]' | tr '[:upper:]' '[:lower:]' | xargs 2>/dev/null || echo "r")
+        resume_choice=${resume_choice:0:1}
+        [[ -z "$resume_choice" ]] && resume_choice="r"
+
         echo "$resume_choice"
+
+        # Resume HUD and keyboard listener after decision
         [[ -n "${HUD_PID:-}" ]] && kill -CONT "$HUD_PID" 2>/dev/null || true
+        start_control_listener 2>/dev/null || true
+
         case "$resume_choice" in
-            [Ss]* ) log SKIP "Skipping to next phase."; phase_complete "$CURRENT_PHASE"; return ;;
-            [Rr]* ) log INFO "Re-scanning phase." ;;
-            [Aa]* | "" ) log INFO "Appending new results." ;;
+            s ) log SKIP "Skipping to next phase."; phase_complete "$CURRENT_PHASE"; return ;;
+            r ) log INFO "Re-scanning phase." ;;
+            a ) log INFO "Appending new results." ;;
+            * ) log INFO "Unknown choice '${resume_choice}', defaulting to Re-scan."; resume_choice="r" ;;
         esac
     fi
 

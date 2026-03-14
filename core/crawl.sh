@@ -241,6 +241,61 @@ phase_crawl() {
         tg_send "⚠️ <b>Account Surface Found</b>\nTarget: <code>${TARGET}</code>\nCount: <code>${acct_count}</code>\nFile: ${account_links_file}"
     fi
 
+    # ═══════════════════════════════════════════════════════════════════════════════
+    # §MODULE 3 — DOCUMENT METADATA HARVESTER
+    # Downloads .pdf, .docx, .xlsx, .svg and extracts metadata via exiftool
+    # ═══════════════════════════════════════════════════════════════════════════════
+    local doc_urls_file="${cdir}/document_urls.txt"
+    local doc_dir="/tmp/crimson_docs_$$"
+    local meta_out="${TARGET_DIR}/metadata_leaks.txt"
+
+    # Extract document URLs from the master URL list
+    grep -iE '\.(pdf|docx|xlsx|svg)(\?|$)' "$out_urls" 2>/dev/null | sort -u > "$doc_urls_file" || true
+
+    if [[ -s "$doc_urls_file" ]]; then
+        local doc_count
+        doc_count=$(wc -l < "$doc_urls_file" 2>/dev/null || echo 0)
+        log INFO "Document Harvester: Found ${doc_count} document URLs. Downloading..."
+        hud_event "*" "Downloading ${doc_count} documents for metadata extraction..."
+
+        mkdir -p "$doc_dir" 2>/dev/null || true
+        local dl_count=0
+        while IFS= read -r doc_url; do
+            [[ -z "$doc_url" ]] && continue
+            local fname
+            fname=$(basename "$doc_url" | sed 's/[?#].*//' | head -c 100)
+            [[ -z "$fname" ]] && fname="doc_$(echo "$doc_url" | sha1sum | cut -c1-8)"
+            curl -fsS -L "$doc_url" -H "User-Agent: $(ua_rand 2>/dev/null || echo 'Mozilla/5.0')" \
+                --connect-timeout 10 --max-time 30 -o "${doc_dir}/${fname}" 2>/dev/null && ((dl_count++)) || true
+        done < <(head -n 50 "$doc_urls_file")
+
+        log INFO "Document Harvester: Downloaded ${dl_count}/${doc_count} documents."
+
+        # Run exiftool if available
+        if command -v exiftool &>/dev/null; then
+            log INFO "Running exiftool metadata extraction..."
+            exiftool -Creator -Author -Software -Producer -Company -ModifyDate -CreateDate \
+                "$doc_dir" 2>/dev/null | grep -vE '^(=|$)' > "$meta_out" || true
+
+            if [[ -s "$meta_out" ]]; then
+                local meta_findings
+                meta_findings=$(wc -l < "$meta_out" 2>/dev/null || echo 0)
+                hud_event "+" "METADATA HARVESTER: ${meta_findings} metadata fields extracted"
+                printf "\033[1;33m[!] Metadata Leaks Found:\033[0m %s entries -> %s\n" "$meta_findings" "$meta_out" >&2
+                tg_send "📄 <b>Document Metadata Leaks</b>%0AFields: <code>${meta_findings}</code>%0AFile: <code>${meta_out}</code>" "INFO"
+            else
+                log OK "Document Harvester: No metadata leaked."
+            fi
+        else
+            log WARN "exiftool not installed. Skipping metadata extraction (install: sudo apt install libimage-exiftool-perl)"
+        fi
+
+        # Cleanup temp dir
+        rm -rf "$doc_dir" 2>/dev/null || true
+    else
+        log INFO "Document Harvester: No document URLs found in crawl corpus."
+    fi
+
     hb_log "CRAWL" "Crawl Complete: ${BGR}${CNT_URLS} unique endpoints${RST} classified. (${BCY}${CNT_JS}${RST} JS files)"
     cp "$out_urls" "${TARGET_DIR}/CRAWL_results.txt"
     phase_complete "CRAWL"

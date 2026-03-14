@@ -39,6 +39,51 @@ detect_httpx() {
 # Default tool timeout wrapper for potentially-hanging tools (5 minutes)
 TOOL_TIMEOUT="timeout 5m"
 
+# ═══════════════════════════════════════════════════════════════════════════════
+#  §MODULE 1 — RECURSIVE SCOPE DISCOVERY
+#  Scans tool output for new subdomains under the base target that were not
+#  in the original live_domains.txt. Appends them back into the Phase 1 list.
+# ═══════════════════════════════════════════════════════════════════════════════
+check_new_scope() {
+    local source_file="$1"
+    local tag="${2:-RECURSIVE_SCOPE}"
+    [[ ! -s "$source_file" ]] && return 0
+    [[ -z "${TARGET:-}" || -z "${TARGET_DIR:-}" ]] && return 0
+
+    local live_domains="${TARGET_DIR}/websites/live_domains.txt"
+    local recon_file="${TARGET_DIR}/RECON_results.txt"
+    touch "$live_domains" "$recon_file" 2>/dev/null || true
+
+    # Extract any hostname that is a subdomain of TARGET from the source file
+    local base_domain
+    base_domain=$(echo "$TARGET" | sed -E 's#^https?://##; s#^www\.##; s#/.*$##')
+
+    local new_count=0
+    while IFS= read -r line; do
+        # Pull hostnames from URLs or bare domains in the output
+        local hostname
+        hostname=$(echo "$line" | sed -E 's#^https?://##; s#/.*$##; s#:.*$##' | tr '[:upper:]' '[:lower:]')
+        [[ -z "$hostname" ]] && continue
+
+        # Check: is this a subdomain of the base target?
+        if [[ "$hostname" == *."$base_domain" || "$hostname" == "$base_domain" ]]; then
+            # Check: is it already known?
+            if ! grep -qxF "$hostname" "$live_domains" 2>/dev/null; then
+                echo "$hostname" >> "$live_domains"
+                echo "$hostname" >> "$recon_file"
+                ((new_count++))
+                printf "\033[1;32m[+] Recursive Scope Discovered:\033[0m %s — Re-queueing...\n" "$hostname" >&2
+            fi
+        fi
+    done < <(grep -oE '(https?://)?[a-zA-Z0-9._-]+\.[a-zA-Z]{2,}' "$source_file" 2>/dev/null | sort -u)
+
+    if [[ $new_count -gt 0 ]]; then
+        hud_event "+" "RECURSIVE SCOPE: ${new_count} new subdomains discovered and re-queued"
+        tg_send "🔄 <b>Recursive Scope Expansion</b>%0ANew subdomains: <code>${new_count}</code>%0ATarget: <code>${TARGET}</code>" "INFO"
+        log OK "Recursive Scope: ${new_count} new subdomains appended to RECON pipeline."
+    fi
+}
+
 phase_analyze() {
     phase_should_run "ANALYZE" || { log SKIP "ANALYZE — already completed."; return; }
     CURRENT_PHASE="ANALYZE"
@@ -102,6 +147,8 @@ phase_analyze() {
         # Populate JS list from log
         cat "${raw}/subjs.log" | grep -v '\[SUBJS\]' > "$js_list" || true
         hud_event "+" "JS files discovered: $(wc -l < \"$js_list\" 2>/dev/null || echo 0)"
+        # §MODULE 1: Check JS output for new subdomains
+        check_new_scope "${raw}/subjs.log" "SUBJS_SCOPE"
     fi
 
     # 2. JS Deep Scan (Mantra + TruffleHog)
@@ -134,6 +181,9 @@ phase_analyze() {
             register_batch_pid $!
             rate_limit
         fi
+        # §MODULE 1: Check Mantra/TruffleHog output for new subdomains
+        check_new_scope "${raw}/mantra.log" "MANTRA_SCOPE"
+        check_new_scope "${raw}/trufflehog.log" "TRUFFLEHOG_SCOPE"
     fi
 
     # 3. GF PATTERNS (Secrets, AWS, etc.) - ENHANCED with deep search

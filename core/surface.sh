@@ -20,9 +20,9 @@ phase_surface() {
     phase_should_run "SURFACE" || { log SKIP "SURFACE — already completed."; return; }
     CURRENT_PHASE="SURFACE"
     print_phase_map
-    mkdir -p "${TARGET_DIR}/websites" "${TARGET_DIR}/raw" "${TARGET_DIR}/tools_used" "${TARGET_DIR}/loot" 2>/dev/null || true
+    mkdir -p "${TARGET_DIR}/websites" "${TARGET_DIR}/raw" "${TARGET_DIR}/tools_used" "${TARGET_DIR}/loot" "${TARGET_DIR}/screenshots" 2>/dev/null || true
     
-    check_phase_tools "SURFACE" naabu httpx cloudkiller nmap || true
+    check_phase_tools "SURFACE" naabu httpx cloudkiller nmap gowitness || true
     # Ensure cloudkiller/subdomain helper file exists to avoid crashes
     [ -f subl.txt ] || touch subl.txt
     # Ensure SURFACE results file exists (avoid downstream missing file errors)
@@ -56,7 +56,7 @@ phase_surface() {
     hud_event "*" "Evasion Active: User-Agent Rotation + Rate Limiting (${ADAPTIVE_DELAY}s delay)"
 
     # ─── LAZY LOADING: Attempt just-in-time installation of missing tools ───
-    for surface_tool in httpx naabu cloudkiller; do
+    for surface_tool in httpx naabu cloudkiller gowitness; do
         if ! tool_exists "$surface_tool"; then
             lazy_install_tool "$surface_tool" || log WARN "Skipping ${surface_tool} (not available)"
         fi
@@ -234,6 +234,20 @@ phase_surface() {
             eval "$nmap_cmd" 2>&1 | tee -a "${raw}/nmap_${safe_host}.log" >/dev/null &
             register_batch_pid $!
         done
+        
+        # ----------------------- Tier 4: Visual Recon (gowitness) -----------------------
+        if tool_exists gowitness; then
+            log INFO "Tier 4: Visual Recon (gowitness) taking screenshots..."
+            CURRENT_TOOL="gowitness"
+            local screenshot_dir="${TARGET_DIR}/screenshots"
+            mkdir -p "$screenshot_dir" 2>/dev/null || true
+            if [[ -s "${out}/live_urls.txt" ]]; then
+                job_limiter
+                run_live "gowitness file -f '${out}/live_urls.txt' --screenshot-path '${screenshot_dir}' --disable-logging --threads ${THREADS}" "${raw}/gowitness.log" "GOWITNESS" &
+                register_batch_pid $!
+            fi
+        fi
+        
         monitor_jobs "SURFACE_NMAP"
         unset HOST_PORTS
     fi

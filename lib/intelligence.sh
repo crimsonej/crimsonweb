@@ -10,6 +10,7 @@ parse_args() {
         case "$1" in
             -d|--domain) TARGET="$2"; shift 2 ;;
             -t|--threads) THREADS="$2"; shift 2 ;;
+            --drone) DRONE_URL="$2"; shift 2 ;;
             --force) FORCE_ALL=true; export FORCE_ALL=true; SKIP_PROMPTS=true; export SKIP_PROMPTS=true; shift ;;
             --help) print_help; exit 0 ;;
             *) shift ;;
@@ -86,6 +87,20 @@ prompt_target() {
     # CRITICAL: Operator has total control over target input - no timeouts
     # Domain validation regex: accepts domains AND IPs
     local DOMAIN_REGEX='^([a-zA-Z0-9]{1,63}\.)+[a-zA-Z]{2,63}$|^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+
+    # Check if drone mode is active
+    if [[ -n "${DRONE_URL:-}" && -z "$TARGET" ]]; then
+        log INFO "Drone Mode Active. Fetching target from ${DRONE_URL}..."
+        local fetched_target
+        fetched_target=$(curl -s --connect-timeout 10 "${DRONE_URL}" | head -n 1 | tr -d '\r')
+        if [[ -n "$fetched_target" && "$fetched_target" =~ $DOMAIN_REGEX ]]; then
+            TARGET=$(echo "$fetched_target" | sed -e 's|^[^/]*://||' -e 's|/.*$||')
+            log OK "Drone Target Acquired: ${WH}${TARGET}${RST}"
+            return 0
+        else
+            log WARN "Failed to fetch valid target from Drone URL. Falling back to prompt."
+        fi
+    fi
 
     # Loop until a valid TARGET is set (either local or via C2)
     while [[ -z "$TARGET" ]]; do
@@ -310,7 +325,7 @@ get_hardware_specs() {
 install_core_tools() {
     local distro="$1"
     local pm; pm=$(get_package_manager "$distro")
-    local tools=("jq" "curl" "git" "bc")
+    local tools=("jq" "curl" "git" "bc" "sqlite3" "wpscan")
     
     log INFO "Installing system dependencies via ${WH}${pm}${RST}..."
     
@@ -449,6 +464,8 @@ sync_security_tools() {
                 ['ghauri']='github.com/r0oth3x0r/ghauri@latest' \
                 ['arjun']='github.com/s0md3v/arjun@latest' \
                 ['cloudkiller']='github.com/hakluke/cloudkiller@latest' \
+                ['gowitness']='github.com/sensepost/gowitness@latest' \
+                ['interactsh-client']='github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest' \
             ); \
             for tool in "\${!GO_TOOLS[@]}"; do \
                 [[ ! \$(command -v \$tool 2>/dev/null) ]] && go install "\${GO_TOOLS[\$tool]}" 2>>"${sync_log}" && chmod +x \${GOPATH}/bin/\$tool 2>>"${sync_log}" || true; \
@@ -482,6 +499,8 @@ lazy_install_tool() {
         ["ghauri"]="github.com/r0oth3x0r/ghauri@latest"
         ["arjun"]="github.com/s0md3v/arjun@latest"
         ["cloudkiller"]="github.com/hakluke/cloudkiller@latest"
+        ["gowitness"]="github.com/sensepost/gowitness@latest"
+        ["interactsh-client"]="github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest"
     )
     
     if [[ -n "${TOOL_PACKAGES[$tool]:-}" ]]; then

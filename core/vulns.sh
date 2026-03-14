@@ -10,6 +10,73 @@ source "$LIB_PATH/utils.sh"
 source "$LIB_PATH/jobs.sh"
 source "$LIB_PATH/tg_c2.sh"
 
+# ═══════════════════════════════════════════════════════════════════════════════
+#  §MODULE 2 — CORRELATION GATE
+#  Cross-references open ports (naabu/nmap) with sensitive URLs (katana/crawl)
+#  If a sensitive path is found on a non-standard port, mark it high-priority.
+# ═══════════════════════════════════════════════════════════════════════════════
+correlate_findings() {
+    [[ -z "${TARGET_DIR:-}" ]] && return 0
+    local ports_file="${TARGET_DIR}/websites/open_ports_raw.txt"
+    local sensitive_urls="${TARGET_DIR}/websites/sensitive_urls.txt"
+    local crawl_results="${TARGET_DIR}/CRAWL_results.txt"
+    local hp_out="${TARGET_DIR}/high_priority_targets.txt"
+
+    # Need both inputs to correlate
+    [[ ! -s "$ports_file" ]] && { log INFO "Correlation Gate: No open_ports_raw.txt found. Skipping."; return 0; }
+
+    # Build sensitive path source from crawl + sensitive_urls
+    local sensitive_src
+    sensitive_src=$(mktemp /tmp/crimson_corr_XXXXXX)
+    cat "$sensitive_urls" "$crawl_results" 2>/dev/null | sort -u > "$sensitive_src" || true
+    [[ ! -s "$sensitive_src" ]] && { rm -f "$sensitive_src"; return 0; }
+
+    log INFO "Correlation Gate: Cross-referencing ports with sensitive endpoints..."
+    > "$hp_out"  # Clear output
+
+    # Non-standard ports to flag
+    local -a nonstandard_ports=(8080 8081 8443 8888 3000 3001 4443 5000 5001 9090 9200 9443 7443 8000 8001 8008 8180 8181 8282 8444 10000)
+
+    # Sensitive paths to hunt for
+    local sensitive_regex='/admin|/config|/backup|/debug|/swagger|/api-docs|/actuator|/manager|/console|/phpmyadmin|/wp-admin|/wp-login|/.env|/server-status|/server-info|/graphql|/internal|/dashboard|/metrics|/health'
+
+    while IFS=':' read -r host port; do
+        [[ -z "$host" || -z "$port" ]] && continue
+        port=$(echo "$port" | tr -dc '0-9')
+        [[ -z "$port" ]] && continue
+
+        # Check if this is a non-standard port
+        local is_nonstandard=false
+        for ns_port in "${nonstandard_ports[@]}"; do
+            [[ "$port" -eq "$ns_port" ]] && { is_nonstandard=true; break; }
+        done
+        [[ "$is_nonstandard" == "false" ]] && continue
+
+        # Search for sensitive paths on this host in the crawl corpus
+        while IFS= read -r match_url; do
+            local match_path
+            match_path=$(echo "$match_url" | sed -E 's#^https?://[^/]+##')
+            if echo "$match_path" | grep -qiE "$sensitive_regex"; then
+                local entry="${host}:${port}${match_path}"
+                echo "$entry" >> "$hp_out"
+                printf "\033[1;31m[☢] HIGH PRIORITY:\033[0m %s\n" "$entry" >&2
+            fi
+        done < <(grep -i "$host" "$sensitive_src" 2>/dev/null)
+    done < "$ports_file"
+
+    rm -f "$sensitive_src"
+
+    if [[ -s "$hp_out" ]]; then
+        local hp_count
+        hp_count=$(wc -l < "$hp_out" 2>/dev/null || echo 0)
+        hud_event "high" "CORRELATION GATE: ${hp_count} high-priority targets on non-standard ports!"
+        tg_send "☢️ <b>Correlation Gate</b>%0AHigh-Priority Targets: <code>${hp_count}</code>%0AFile: <code>${hp_out}</code>" "ALERT"
+        log WARN "Correlation Gate: ${hp_count} targets written to high_priority_targets.txt"
+    else
+        log OK "Correlation Gate: No sensitive paths found on non-standard ports."
+    fi
+}
+
 phase_vuln() {
     phase_should_run "VULNS" || { log SKIP "VULNS — already completed."; return; }
     CURRENT_PHASE="VULNS"
@@ -19,7 +86,7 @@ phase_vuln() {
     mkdir -p "${TARGET_DIR}/websites/" "${TARGET_DIR}/tools_used" 2>/dev/null || true
     touch "${TARGET_DIR}/websites/live_urls.txt" 2>/dev/null || true
     
-    check_phase_tools "VULNS" nuclei dalfox ghauri ffuf subjack || true
+    check_phase_tools "VULNS" nuclei dalfox ghauri ffuf subjack wpscan || true
     section "PHASE 5: VULNS — Active Vulnerability Probing" "☢️"
 
     local cdir="${TARGET_DIR}/websites"
@@ -31,7 +98,7 @@ phase_vuln() {
     hud_event "*" "Vuln Scanning: UA Rotation + Rate Limiting (${ADAPTIVE_DELAY}s) + Stealth Headers ACTIVE"
 
     # ─── LAZY LOADING: Attempt just-in-time installation of missing tools ───
-    for vuln_tool in nuclei dalfox ghauri ffuf subjack; do
+    for vuln_tool in nuclei dalfox ghauri ffuf subjack wpscan; do
         if ! tool_exists "$vuln_tool"; then
             lazy_install_tool "$vuln_tool" || log WARN "Skipping ${vuln_tool} (not available)"
         fi
@@ -62,6 +129,11 @@ phase_vuln() {
             log INFO "VULNS: Seeding from ${total_targets} SURFACE-validated targets."
             # Use -tags instead of -t for categories to avoid directory resolution errors
             run_live "nuclei -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags cves,exposed-panels,takeovers,vulnerabilities -as -bulk-size 50 -rl 100 -timeout 15 -o '${vuln_dir}/nuclei_results.json'" "${raw}/nuclei.log" "NUCLEI" &
+            register_batch_pid $!
+            
+            # Additional OAST/SSRF Targeted Scan using interactsh capabilities
+            log INFO "Nuclei — Deep SSRF / OAST probing..."
+            run_live "nuclei -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags ssrf,oast -bulk-size 20 -rl 50 -timeout 25 -o '${vuln_dir}/nuclei_ssrf.json'" "${raw}/nuclei_ssrf.log" "SSRF" &
             register_batch_pid $!
         fi
         rate_limit
@@ -130,6 +202,26 @@ phase_vuln() {
         fi
         rate_limit
     fi
+
+    # 6. CMS AUDIT (WPScan)
+    if tool_exists wpscan; then
+        local wpscan_targets="${raw}/wpscan_targets.txt"
+        if command -v jq &>/dev/null && [[ -f "${raw}/httpx.log" ]]; then
+            # Extract URLs that use WordPress from httpx json output
+            grep "WordPress" "${raw}/httpx.log" 2>/dev/null | jq -r '.url' 2>/dev/null | sort -u > "$wpscan_targets" || true
+        fi
+        if [[ -s "$wpscan_targets" ]]; then
+            log INFO "wpscan — performing targeted CMS audit on identified WordPress hosts..."
+            CURRENT_TOOL="wpscan"
+            job_limiter
+            run_live "cat '${wpscan_targets}' | xargs -P 2 -I {} wpscan --url {} --random-user-agent --format cli-no-color --batch -e vp,vt,tt,cb,dbe,u,m --api-token \"\${WPSCAN_API_TOKEN:-}\" -o '${vuln_dir}/wpscan_{}.txt'" "${raw}/wpscan.log" "WPSCAN" &
+            register_batch_pid $!
+            rate_limit
+        fi
+    fi
+
+    # §MODULE 2: Correlation Gate — run before final monitor
+    correlate_findings
 
     monitor_jobs "VULNS"
     

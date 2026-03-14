@@ -71,6 +71,7 @@ source "${BASE_DIR}/core/surface.sh"    # Phase 2
 source "${BASE_DIR}/core/crawl.sh"      # Phase 3
 source "${BASE_DIR}/core/analyze.sh"    # Phase 4
 source "${BASE_DIR}/core/vulns.sh"      # Phase 5
+source "${BASE_DIR}/core/api_intel.sh"   # Module 4: API Intel
 source "${BASE_DIR}/core/high_alert.sh"  # Pipeline
 
 export PATH="${HOME}/go/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin:/usr/local/sbin:/usr/sbin:/sbin:${HOME}/.local/bin"
@@ -414,10 +415,20 @@ main() {
         crimson_gate_main || true
     fi
     phase_analyze
+    # §MODULE 5: WAF Detection before heavy fuzzing
+    detect_waf_throttle
     phase_vuln
+    # §MODULE 4: API & Error Response Intelligence
+    phase_api_intel
     
     print_final_report
     print_loot
+    
+    # ----------------------- SQLite Aggregation -----------------------
+    if [[ -x "${SCRIPT_DIR}/lib/db_export.sh" || -f "${SCRIPT_DIR}/lib/db_export.sh" ]]; then
+        log INFO "Aggregating findings into SQLite database..."
+        bash "${SCRIPT_DIR}/lib/db_export.sh" "$TARGET" "$TARGET_DIR" || true
+    fi
     
     echo ""
     hrule '═' "$BCR"

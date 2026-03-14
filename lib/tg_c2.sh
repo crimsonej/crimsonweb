@@ -192,8 +192,8 @@ get_input() {
     local prompt="$1" opts="$2" timeout="${3:-0}"  # 0 = wait indefinitely (critical)
     local fifo="${INPUT_FIFO}"
     
-    # Announce wait-lock to operator via Telegram
-    tg_send "❓ <b>Wait-Lock Activated</b>\n${prompt}\nOptions: <code>${opts}</code>"
+    # Announce wait-lock to operator via Telegram (background so it doesn't block input)
+    tg_send "❓ <b>Wait-Lock Activated</b>\n${prompt}\nOptions: <code>${opts}</code>" &
     
     # Ensure FIFO exists before reading
     [[ -p "$fifo" ]] || { rm -f "$fifo"; mkfifo "$fifo"; chmod 666 "$fifo"; } 2>/dev/null || true
@@ -203,7 +203,7 @@ get_input() {
     
     # Validate timeout boundary
     [[ ${timeout} -lt 0 ]] && timeout=0
-    
+
     # DUAL-MONITOR LOOP: Reads from BOTH Telegram (FIFO) and local terminal simultaneously
     # This ensures instant responsiveness to /skip commands typed on phone or in VS Code
     while true; do
@@ -211,17 +211,17 @@ get_input() {
         # Non-blocking read with 0.5s timeout per attempt; read once into variable
         ans=$(timeout 0.5 cat "$fifo" 2>/dev/null | head -1)
         if [[ -n "$ans" ]]; then
-            log OK "C2 Response: ${WH}${ans}${RST} (Telegram)"
+            log OK "C2 Response: ${WH}${ans}${RST} (Telegram)" >&2
             break
         fi
         
-        # ==== PRIORITY 2: Check local terminal input ====
-        # Only if terminal is interactive
-        if [[ -t 0 ]]; then
-            if read -r -t 0.5 -p "" local_ans 2>/dev/null; then
+         # ==== PRIORITY 2: Check local terminal input (direct /dev/tty) ====
+        if [[ -e /dev/tty ]]; then
+            # Now read the real answer from keyboard
+            if read -r -t 0.5 local_ans < /dev/tty 2>/dev/null; then
                 if [[ -n "${local_ans}" ]]; then
                     ans="${local_ans}"
-                    log OK "Local Response: ${WH}${ans}${RST} (Terminal)"
+                    log OK "Local Response: ${WH}${ans}${RST} (Terminal)" >&2
                     break
                 fi
             fi
@@ -233,7 +233,7 @@ get_input() {
             local current_time; current_time=$(date +%s)
             local elapsed=$((current_time - start_time))
             if (( elapsed >= timeout )); then
-                log WARN "Input timeout (${timeout}s). Proceeding with no response."
+                log WARN "Input timeout (${timeout}s). Proceeding with no response." >&2
                 break
             fi
         fi
