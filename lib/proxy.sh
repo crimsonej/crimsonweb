@@ -630,10 +630,10 @@ curl() {
     command curl "$@"
 }
 
-# Wrapper for httpx (ProjectDiscovery)
+# Wrapper for httpx (ProjectDiscovery) — uses resolved HTTPX_BIN
 httpx() {
-    local _bin; _bin=$(command -v httpx 2>/dev/null || true)
-    if [[ -z "$_bin" ]]; then
+    local _bin="${HTTPX_BIN:-$(command -v httpx 2>/dev/null || true)}"
+    if [[ -z "$_bin" || ! -x "$_bin" ]]; then
         command httpx "$@"
         return $?
     fi
@@ -642,13 +642,13 @@ httpx() {
         if [[ -n "$CURRENT_PROXY" && "$*" != *"-proxy "* && "$*" != *"--proxy"* ]]; then
             # Run httpx capturing output to detect HTML blocks
             local out; out=$(mktemp)
-            command httpx -proxy "$CURRENT_PROXY" "$@" >"$out" 2>&1 || true
+            "$_bin" -proxy "$CURRENT_PROXY" "$@" >"$out" 2>&1 || true
             if grep -qiE '<!DOCTYPE|<html' "$out"; then
                 rotate_and_purge "$CURRENT_PROXY"
                 echo "[🛰] GHOST EXIT: Switching..."
                 ensure_current_proxy
                 if [[ -n "$CURRENT_PROXY" ]]; then
-                    command httpx -proxy "$CURRENT_PROXY" "$@"
+                    "$_bin" -proxy "$CURRENT_PROXY" "$@"
                     rm -f "$out" 2>/dev/null || true
                     return $?
                 fi
@@ -658,7 +658,7 @@ httpx() {
             return 0
         fi
     fi
-    command httpx "$@"
+    "$_bin" "$@"
 }
 
 # Wrapper for naabu

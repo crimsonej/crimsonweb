@@ -17,24 +17,8 @@ sanitize_target() {
     fi
 }
 
-# Detect httpx binary (prefer Go-installed binary). Enforce -silent flag usage.
-detect_httpx() {
-    # If caller already forced HTTPX_BIN (e.g. global config), respect it.
-    if [[ -n "${HTTPX_BIN:-}" && -x "${HTTPX_BIN}" ]]; then
-        export HTTPX_BIN
-        return 0
-    fi
-
-    # Fallbacks (only used if global HTTPX_BIN not provided or not executable)
-    HTTPX_BIN=$(which httpx 2>/dev/null || true)
-    if [[ -z "$HTTPX_BIN" && -x "/usr/local/bin/httpx" ]]; then
-        HTTPX_BIN="/usr/local/bin/httpx"
-    fi
-    if [[ -z "$HTTPX_BIN" && -x "${HOME}/go/bin/httpx" ]]; then
-        HTTPX_BIN="${HOME}/go/bin/httpx"
-    fi
-    export HTTPX_BIN
-}
+# HTTPX_BIN, SUBJS_BIN, NUCLEI_BIN etc. are now resolved globally
+# by resolve_all_tools() in lib/framework.sh — no per-file detection needed.
 
 # Default tool timeout wrapper for potentially-hanging tools (5 minutes)
 TOOL_TIMEOUT="timeout 5m"
@@ -91,7 +75,7 @@ phase_analyze() {
     print_phase_map; print_loot
     # Ensure target is normalized and tools located
     sanitize_target
-    detect_httpx
+    # HTTPX & tool binaries resolved globally by framework.sh — no local detect needed
     
     check_phase_tools "ANALYZE" subjs gf mantra trufflehog arjun || true
     section "PHASE 4: ANALYZE — Secrets & JS Analysis" "🔑"
@@ -140,7 +124,7 @@ phase_analyze() {
         log INFO "subjs — extracting Javascript files from URL corpus with evasion..."
         hud_event "*" "Scanning for JS files in $(wc -l < \"${in_crawl}\" 2>/dev/null || echo \"?\") URLs..."
         CURRENT_TOOL="subjs"
-        run_live "cat '${in_crawl}' | ${px} subjs" "${raw}/subjs.log" "SUBJS" &
+        run_live "cat '${in_crawl}' | ${px} '${SUBJS_BIN:-subjs}'" "${raw}/subjs.log" "SUBJS" &
         register_batch_pid $!
         rate_limit
         monitor_jobs "ANALYZE-SUBJS"

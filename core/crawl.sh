@@ -125,7 +125,7 @@ phase_crawl() {
         local katana_log="${raw}/katana.log"
         local katana_out="${raw}/katana.txt"
         rm -f "${katana_log}" "${katana_out}" 2>/dev/null || true
-        run_live "katana -list '${valid_urls}' -hl -d 6 -jc -kf all -c '${THREADS}' -fr" "$katana_log" "KATANA" "$katana_out" &
+        run_live "'${KATANA_BIN:-katana}' -list '${valid_urls}' -hl -d 6 -jc -kf all -c '${THREADS}' -rd 3" "$katana_log" "KATANA" "$katana_out" &
         register_batch_pid $!
         rate_limit
     fi
@@ -136,7 +136,7 @@ phase_crawl() {
         local hak_log="${raw}/hakrawler.log"
         local hak_out="${raw}/hakrawler.txt"
         rm -f "${hak_log}" "${hak_out}" 2>/dev/null || true
-        run_live "cat '${valid_urls}' | hakrawler -d 3" "$hak_log" "HAKRAWLER" "$hak_out" &
+        run_live "grep -E '^https?://' '${valid_urls}' | hakrawler -subs -d 3" "$hak_log" "HAKRAWLER" "$hak_out" &
         register_batch_pid $!
         rate_limit
     fi

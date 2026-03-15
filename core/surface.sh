@@ -13,8 +13,7 @@ source "$LIB_PATH/utils.sh"
 source "$LIB_PATH/jobs.sh"
 source "$LIB_PATH/tg_c2.sh"
 
-# Force ProjectDiscovery httpx binary to avoid Python httpx collision
-PD_HTTPX="${PD_HTTPX:-${HOME}/go/bin/httpx}"
+# HTTPX_BIN is resolved globally by resolve_all_tools() in lib/framework.sh
 
 phase_surface() {
     phase_should_run "SURFACE" || { log SKIP "SURFACE — already completed."; return; }
@@ -35,17 +34,7 @@ phase_surface() {
     local raw="${TARGET_DIR}/tools_used"
     local vuln_dir="${TARGET_DIR}/vulnerabilities"
     local ua; ua=$(ua_rand)
-    # Use PD_HTTPX (ProjectDiscovery binary) when available; fallback to which
-    local HTTPX_BIN
-    if [[ -x "${PD_HTTPX}" ]]; then
-        HTTPX_BIN="${PD_HTTPX}"
-    else
-        HTTPX_BIN=$(which httpx 2>/dev/null || true)
-        if [[ -z "$HTTPX_BIN" && -x "${HOME}/go/bin/httpx" ]]; then
-            HTTPX_BIN="${HOME}/go/bin/httpx"
-        fi
-    fi
-    # Use the globally enforced HTTPX_BIN (set in crimsonweb.sh). If not executable, warn later.
+    # HTTPX_BIN is resolved globally by resolve_all_tools() in lib/framework.sh
     # Detect if TARGET is an IP (IPv4) to skip subdomain logic
     local IS_IP=false
     if [[ "$TARGET" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]]; then
@@ -112,8 +101,8 @@ phase_surface() {
     touch "${live_file}" "${raw}/httpx.log"
     
     # Use the globally resolved HTTPX_BIN if available, otherwise fallback
-    local httpx_bin="${HTTPX_BIN:-${PD_HTTPX}}"
-    [[ ! -x "$httpx_bin" ]] && httpx_bin=$(command -v httpx 2>/dev/null || true)
+    local httpx_bin="${HTTPX_BIN:-}"
+    [[ ! -x "${httpx_bin:-}" ]] && httpx_bin=$(command -v httpx 2>/dev/null || true)
     
     if [[ -n "${httpx_bin}" && -x "${httpx_bin}" ]]; then
         CURRENT_TOOL="httpx-validation"

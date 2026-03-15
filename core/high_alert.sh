@@ -6,10 +6,7 @@
 # Ensure libraries are sourced for proxy_prefix, ua_rand, etc.
 source "$(dirname "$0")/../lib/utils.sh" 2>/dev/null || true
 
-# Locate HTTPX binary if not already set
-if [[ -z "${HTTPX_BIN:-}" ]]; then
-    export HTTPX_BIN=$(command -v httpx 2>/dev/null || echo "")
-fi
+# HTTPX_BIN and NUCLEI_BIN are resolved globally by resolve_all_tools() in lib/framework.sh
 
 process_high_alert_links() {
     local input_file="$1"
@@ -49,7 +46,7 @@ process_high_alert_links() {
     
     log WARN "High Alert Pipeline: Found ${match_count} suspicious URLs. Probing..."
 
-    if tool_exists httpx && tool_exists nuclei; then
+    if [[ -n "${HTTPX_BIN:-}" ]] && tool_exists "${NUCLEI_BIN:-nuclei}"; then
         local px; px=$(proxy_prefix 2>/dev/null || echo "")
         local pf; pf=$(proxy_flag 2>/dev/null || echo "")
         local ua; ua=$(ua_rand)
@@ -64,12 +61,12 @@ process_high_alert_links() {
         sed -E 's|^([^/])|http://\1|; s|^http://http|http|; s|^http://https|https|' "$temp_filtered" > "$urls_with_protocol"
 
         # Preferred high-alert httpx flags: -silent -sc -title -cl -ct -location -fc 403
-        run_live "cat '$urls_with_protocol' | xargs -I {} ${px} ${HTTPX_BIN} -header \"User-Agent: ${ua}\" -silent -sc -title -cl -ct -location -fc 403 -rl 30 -t 10 {}" "$httpx_raw" "HIGH-ALERT-HTTPX"
+        run_live "cat '$urls_with_protocol' | xargs -I {} ${px} '${HTTPX_BIN}' -header \"User-Agent: ${ua}\" -silent -sc -title -cl -ct -location -fc 403 -rl 30 -t 10 {}" "$httpx_raw" "HIGH-ALERT-HTTPX"
         grep -v "\[HIGH-ALERT-HTTPX\]" "$httpx_raw" | awk 'NF>1 {print $1}' > "${alert_dir}/.temp_targets.txt" || true
         
         if [[ -s "${alert_dir}/.temp_targets.txt" ]]; then
             # §FIX: Removed trailing slashes from Nuclei -t paths
-            run_live "${px} nuclei -ut -t /root/nuclei-templates/ -l '${alert_dir}/.temp_targets.txt' -t exposures -t tokens -silent -o '${nuclei_out}' ${pf:+-proxy '${pf}'}" "${alert_dir}/nuclei_high_alert.log" "HIGH-ALERT-NUCLEI"
+            run_live "${px} '${NUCLEI_BIN:-nuclei}' -ut -t /root/nuclei-templates/ -l '${alert_dir}/.temp_targets.txt' -t exposures -t tokens -silent -o '${nuclei_out}' ${pf:+-proxy '${pf}'}" "${alert_dir}/nuclei_high_alert.log" "HIGH-ALERT-NUCLEI"
         fi
         spin_stop
         

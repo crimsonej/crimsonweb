@@ -76,6 +76,76 @@ check_phase_tools() {
     fi
 }
 
+# ── Dynamic Binary Resolution ──────────────────────────────────────────────
+# Resolves the correct binary path for Go-installed tools (e.g. ProjectDiscovery httpx
+# vs Python httpx). Portable: no hardcoded paths.
+resolve_go_bin() {
+    local tool_name="$1"
+    local result=""
+
+    # PRIORITY 1: Check which -a for a go/bin instance
+    local candidates
+    candidates=$(which -a "$tool_name" 2>/dev/null || true)
+    if [[ -n "$candidates" ]]; then
+        result=$(echo "$candidates" | grep -m1 'go/bin' || true)
+    fi
+
+    # PRIORITY 2: Common Go binary paths (portable across users)
+    if [[ -z "$result" ]]; then
+        local go_paths=(
+            "${GOPATH:-${HOME}/go}/bin/${tool_name}"
+            "${HOME}/go/bin/${tool_name}"
+            "/usr/local/go/bin/${tool_name}"
+            "/root/go/bin/${tool_name}"
+        )
+        for p in "${go_paths[@]}"; do
+            if [[ -x "$p" ]]; then
+                result="$p"
+                break
+            fi
+        done
+    fi
+
+    # PRIORITY 3: Accept whatever is first in PATH (fallback)
+    if [[ -z "$result" ]]; then
+        result=$(command -v "$tool_name" 2>/dev/null || true)
+    fi
+
+    echo "$result"
+}
+
+# Bootstrap: resolve all Go-based reconnaissance tools once at framework load.
+# Each tool gets a *_BIN global variable (e.g. HTTPX_BIN, NUCLEI_BIN).
+resolve_all_tools() {
+    export HTTPX_BIN="${HTTPX_BIN:-$(resolve_go_bin httpx)}"
+    export NUCLEI_BIN="${NUCLEI_BIN:-$(resolve_go_bin nuclei)}"
+    export SUBFINDER_BIN="${SUBFINDER_BIN:-$(resolve_go_bin subfinder)}"
+    export NAABU_BIN="${NAABU_BIN:-$(resolve_go_bin naabu)}"
+    export SUBJS_BIN="${SUBJS_BIN:-$(resolve_go_bin subjs)}"
+    export DALFOX_BIN="${DALFOX_BIN:-$(resolve_go_bin dalfox)}"
+    export GHAURI_BIN="${GHAURI_BIN:-$(resolve_go_bin ghauri)}"
+    export FFUF_BIN="${FFUF_BIN:-$(resolve_go_bin ffuf)}"
+    export SUBJACK_BIN="${SUBJACK_BIN:-$(resolve_go_bin subjack)}"
+    export KATANA_BIN="${KATANA_BIN:-$(resolve_go_bin katana)}"
+    export GAU_BIN="${GAU_BIN:-$(resolve_go_bin gau)}"
+    export ASSETFINDER_BIN="${ASSETFINDER_BIN:-$(resolve_go_bin assetfinder)}"
+
+    # Log resolved paths for audit trail
+    if [[ -n "${HTTPX_BIN:-}" ]]; then
+        log OK "Binary resolved: httpx → ${HTTPX_BIN}"
+    else
+        log WARN "Binary NOT FOUND: httpx"
+    fi
+    if [[ -n "${NUCLEI_BIN:-}" ]]; then
+        log OK "Binary resolved: nuclei → ${NUCLEI_BIN}"
+    else
+        log WARN "Binary NOT FOUND: nuclei"
+    fi
+}
+
+# Run resolver at source-time so all downstream scripts get the variables
+resolve_all_tools
+
 # §NEW: Comprehensive toolchain audit (shows all status at boot)
 check_all_tools() {
     log INFO "Operational Audit: Verifying framework toolchain status..."

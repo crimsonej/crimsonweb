@@ -105,7 +105,7 @@ phase_vuln() {
     done
 
     # 1. NUCLEI (Template Attack - ENHANCED: High-value templates targeting CVEs, exposed panels, takeovers)
-    if tool_exists nuclei; then
+    if [[ -n "${NUCLEI_BIN:-}" ]]; then
         log INFO "Nuclei — High-intensity community templates with evasion (CVEs, exposure, takeovers)..."
         hud_event "*" "Starting Nuclei with stealth configuration on $(cat "${cdir}/live_urls.txt" 2>/dev/null | wc -l | awk '{print $1}') targets..."
         CURRENT_TOOL="nuclei"
@@ -128,12 +128,12 @@ phase_vuln() {
             export CNT_VULNS_TARGETS="$total_targets"
             log INFO "VULNS: Seeding from ${total_targets} SURFACE-validated targets."
             # Use -tags instead of -t for categories to avoid directory resolution errors
-            run_live "nuclei -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags cves,exposed-panels,takeovers,vulnerabilities -as -bulk-size 50 -rl 100 -timeout 15 -o '${vuln_dir}/nuclei_results.json'" "${raw}/nuclei.log" "NUCLEI" &
+            run_live "'${NUCLEI_BIN}' -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags cves,exposed-panels,takeovers,vulnerabilities -as -bulk-size 50 -rl 100 -timeout 15 -o '${vuln_dir}/nuclei_results.json'" "${raw}/nuclei.log" "NUCLEI" &
             register_batch_pid $!
             
             # Additional OAST/SSRF Targeted Scan using interactsh capabilities
             log INFO "Nuclei — Deep SSRF / OAST probing..."
-            run_live "nuclei -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags ssrf,oast -bulk-size 20 -rl 50 -timeout 25 -o '${vuln_dir}/nuclei_ssrf.json'" "${raw}/nuclei_ssrf.log" "SSRF" &
+            run_live "'${NUCLEI_BIN}' -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags ssrf,oast -bulk-size 20 -rl 50 -timeout 25 -o '${vuln_dir}/nuclei_ssrf.json'" "${raw}/nuclei_ssrf.log" "SSRF" &
             register_batch_pid $!
         fi
         rate_limit
