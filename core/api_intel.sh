@@ -22,10 +22,10 @@ phase_api_intel() {
     local raw="${TARGET_DIR}/tools_used"
     local vuln_dir="${TARGET_DIR}/vulnerabilities"
     local error_urls="${raw}/error_response_urls.txt"
-    local shadow_keys="${TARGET_DIR}/shadow_keys.txt"
+    local shadow_keys="${TARGET_DIR}/intelligence/shadow_keys.txt"
     local api_intel_out="${TARGET_DIR}/api_intel_report.txt"
 
-    mkdir -p "$vuln_dir" "$raw" 2>/dev/null || true
+    mkdir -p "$vuln_dir" "$raw" "${TARGET_DIR}/intelligence" 2>/dev/null || true
     > "$error_urls"
     > "$shadow_keys"
     > "$api_intel_out"

@@ -12,6 +12,11 @@ parse_args() {
             -t|--threads) THREADS="$2"; shift 2 ;;
             --drone) DRONE_URL="$2"; shift 2 ;;
             --force) FORCE_ALL=true; export FORCE_ALL=true; SKIP_PROMPTS=true; export SKIP_PROMPTS=true; shift ;;
+            # §SENTINEL: Ghost Session Module — authenticated scanning
+            -cookie|--cookie)  export GHOST_COOKIE="$2"; shift 2 ;;
+            -header|--header)  export GHOST_HEADER="$2"; shift 2 ;;
+            # §SENTINEL: Active Validation Engine — opt-in credential testing
+            --validate-secrets) export VALIDATE_SECRETS=true; shift ;;
             --help) print_help; exit 0 ;;
             *) shift ;;
         esac

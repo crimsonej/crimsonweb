@@ -107,7 +107,7 @@ phase_surface() {
     if [[ -n "${httpx_bin}" && -x "${httpx_bin}" ]]; then
         CURRENT_TOOL="httpx-validation"
         stream_results "$live_file" "HTTPX" "\033[1;32m"
-        run_live "'${httpx_bin}' -l '${subs_file}' -silent -sr -follow-redirects -tech-detect -status-code -timeout 15 -rl 30 -H 'User-Agent: ${ua}' -o '${live_file}'" "${raw}/httpx.log" "HTTPX_VALID" "$live_file" &
+        run_live "'${httpx_bin}' -l '${subs_file}' -silent -sr -follow-redirects -tech-detect -status-code -timeout 15 -rl 30 -H 'User-Agent: ${ua}' ${GHOST_HEADER_FLAGS:-} -o '${live_file}'" "${raw}/httpx.log" "HTTPX_VALID" "$live_file" &
         register_batch_pid $!
     else
         log WARN "httpx not available; treating subs as live hosts"

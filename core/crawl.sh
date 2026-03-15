@@ -125,7 +125,7 @@ phase_crawl() {
         local katana_log="${raw}/katana.log"
         local katana_out="${raw}/katana.txt"
         rm -f "${katana_log}" "${katana_out}" 2>/dev/null || true
-        run_live "'${KATANA_BIN:-katana}' -list '${valid_urls}' -hl -d 6 -jc -kf all -c '${THREADS}' -rd 3" "$katana_log" "KATANA" "$katana_out" &
+        run_live "'${KATANA_BIN:-katana}' -list '${valid_urls}' -hl -d 6 -jc -kf all -c '${THREADS}' -rd 3 ${GHOST_HEADER_FLAGS:-}" "$katana_log" "KATANA" "$katana_out" &
         register_batch_pid $!
         rate_limit
     fi
@@ -247,7 +247,8 @@ phase_crawl() {
     # ═══════════════════════════════════════════════════════════════════════════════
     local doc_urls_file="${cdir}/document_urls.txt"
     local doc_dir="/tmp/crimson_docs_$$"
-    local meta_out="${TARGET_DIR}/metadata_leaks.txt"
+    mkdir -p "${TARGET_DIR}/intelligence"
+    local meta_out="${TARGET_DIR}/intelligence/metadata_leaks.txt"
 
     # Extract document URLs from the master URL list
     grep -iE '\.(pdf|docx|xlsx|svg)(\?|$)' "$out_urls" 2>/dev/null | sort -u > "$doc_urls_file" || true

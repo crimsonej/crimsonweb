@@ -128,12 +128,12 @@ phase_vuln() {
             export CNT_VULNS_TARGETS="$total_targets"
             log INFO "VULNS: Seeding from ${total_targets} SURFACE-validated targets."
             # Use -tags instead of -t for categories to avoid directory resolution errors
-            run_live "'${NUCLEI_BIN}' -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags cves,exposed-panels,takeovers,vulnerabilities -as -bulk-size 50 -rl 100 -timeout 15 -o '${vuln_dir}/nuclei_results.json'" "${raw}/nuclei.log" "NUCLEI" &
+            run_live "'${NUCLEI_BIN}' -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' ${GHOST_HEADER_FLAGS:-} -tags cves,exposed-panels,takeovers,vulnerabilities -as -bulk-size 50 -rl 100 -timeout 15 -o '${vuln_dir}/nuclei_results.json'" "${raw}/nuclei.log" "NUCLEI" &
             register_batch_pid $!
             
             # Additional OAST/SSRF Targeted Scan using interactsh capabilities
             log INFO "Nuclei — Deep SSRF / OAST probing..."
-            run_live "'${NUCLEI_BIN}' -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' -tags ssrf,oast -bulk-size 20 -rl 50 -timeout 25 -o '${vuln_dir}/nuclei_ssrf.json'" "${raw}/nuclei_ssrf.log" "SSRF" &
+            run_live "'${NUCLEI_BIN}' -t /root/nuclei-templates/ -l '${live_urls_file}' -H 'User-Agent: ${ua}' ${GHOST_HEADER_FLAGS:-} -tags ssrf,oast -bulk-size 20 -rl 50 -timeout 25 -o '${vuln_dir}/nuclei_ssrf.json'" "${raw}/nuclei_ssrf.log" "SSRF" &
             register_batch_pid $!
         fi
         rate_limit
@@ -222,6 +222,61 @@ phase_vuln() {
 
     # §MODULE 2: Correlation Gate — run before final monitor
     correlate_findings
+
+    # §MODULE 3: Sentinel Active Validation Engine
+    # Only runs if --validate-secrets was passed to CrimsonWeb
+    validate_discovered_secrets() {
+        if [[ "${VALIDATE_SECRETS:-false}" != "true" ]]; then
+            log INFO "Active Validation Engine SKIPPED (requires --validate-secrets flag)"
+            return 0
+        fi
+
+        log PHASE "🛡️  SENTINEL: Active Secret Validation Phase"
+        local secrets_files=("${TARGET_DIR}/intelligence/shadow_keys.txt" "${TARGET_DIR}/websites/leaked_secrets.txt")
+        local valid_out="${TARGET_DIR}/vulnerabilities/validated_secrets.txt"
+        touch "$valid_out"
+
+        local has_aws_cli=false
+        if command -v aws &>/dev/null; then has_aws_cli=true; fi
+
+        for sf in "${secrets_files[@]}"; do
+            if [[ -s "$sf" ]]; then
+                # Search for AWS Access Key IDs (AKIA...)
+                while read -r akia; do
+                    if [[ -n "$akia" && "$has_aws_cli" == "true" ]]; then
+                        # Naive attempt to find the corresponding secret key in the same file
+                        local secret_key
+                        secret_key=$(grep -aE "(?i)secret.*[a-zA-Z0-9/+=]{40}" "$sf" | head -n 1 | grep -oE "[a-zA-Z0-9/+=]{40}")
+                        
+                        if [[ -n "$secret_key" ]]; then
+                            log WARN "Sentinel testing potential AWS Key: ${akia}"
+                            export AWS_ACCESS_KEY_ID="$akia"
+                            export AWS_SECRET_ACCESS_KEY="$secret_key"
+                            export AWS_DEFAULT_REGION="us-east-1"
+                            
+                            local identity
+                            identity=$(timeout 10 aws sts get-caller-identity --output text 2>/dev/null || true)
+                            
+                            if [[ -n "$identity" && ! "$identity" =~ "InvalidClientTokenId" ]]; then
+                                log CRITICAL "LIVE AWS KEY CONFIRMED: ${akia}"
+                                echo "[CRITICAL] AWS Key Validated: AKIA: $akia | Secret: $secret_key | Identity: $identity" >> "$valid_out"
+                                tg_send "🚨 <b>CRITICAL: LIVE AWS KEY CONFIRMED</b> 🚨%0ATarget: <code>${TARGET}</code>%0AKey: <code>${akia}</code>%0AIdentity: <code>${identity}</code>" "ALERT"
+                            fi
+                            
+                            # Clean up env
+                            unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_DEFAULT_REGION
+                        fi
+                    fi
+                done < <(grep -aE -o "AKIA[0-9A-Z]{16}" "$sf" | sort -u)
+            fi
+        done
+        
+        if [[ -s "$valid_out" ]]; then
+            hud_event "!" "Sentinel confirmed active secrets! See ${valid_out}"
+        fi
+    }
+    
+    validate_discovered_secrets
 
     monitor_jobs "VULNS"
     

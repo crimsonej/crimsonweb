@@ -197,6 +197,18 @@ main() {
     init_settings
     init_high_alert_keywords
 
+    # §SENTINEL: Ghost Session Module — Build global header injection string
+    # If operator provided -cookie or -header, all downstream tools (httpx, katana, nuclei)
+    # will inject these headers for authenticated surface scanning.
+    GHOST_HEADER_FLAGS=""
+    [[ -n "${GHOST_COOKIE:-}" ]] && GHOST_HEADER_FLAGS+=" -H 'Cookie: ${GHOST_COOKIE}'"
+    [[ -n "${GHOST_HEADER:-}" ]] && GHOST_HEADER_FLAGS+=" -H '${GHOST_HEADER}'"
+    export GHOST_HEADER_FLAGS
+    if [[ -n "${GHOST_HEADER_FLAGS}" ]]; then
+        log OK "Ghost Session ACTIVE: Authenticated headers will be injected into all tools."
+        hud_event "+" "Ghost Session: Custom headers loaded for authenticated scanning"
+    fi
+
     # Step 4: Vault load (vault.env) to get Telegram credentials
     local VAULT_DIR="${BASE_DIR}/${VAULT_ROOT}"
     local VAULT_FILE="${VAULT_DIR}/vault.env"
