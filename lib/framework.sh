@@ -3,6 +3,14 @@
 #  §FRAMEWORK  Core Logic & Global Utilities
 # ═══════════════════════════════════════════════════════════════════════════════
 
+# Ensure common Ruby Gem paths are in PATH
+export PATH="$PATH:/usr/local/bin"
+if [[ -d "$HOME/.local/share/gem/ruby" ]]; then
+    for gem_bin in "$HOME/.local/share/gem/ruby"/*/bin; do
+        [[ -d "$gem_bin" ]] && export PATH="$PATH:$gem_bin"
+    done
+fi
+
 # Core Logger
 _wlog() {
     local type="$1" msg="$2"
@@ -145,6 +153,24 @@ resolve_all_tools() {
 
 # Run resolver at source-time so all downstream scripts get the variables
 resolve_all_tools
+
+# §SENTINEL: Exploit Feedback Loop (Bridge 3) — Dynamic Session Injector
+inject_ghost_session() {
+    local ghost_session_file="${BASE_DIR}/${VAULT_ROOT}/active_ghost_session.env"
+    if [[ -f "$ghost_session_file" ]]; then
+        source "$ghost_session_file" 2>/dev/null || true
+        
+        # Re-build the header flags dynamically
+        GHOST_HEADER_FLAGS=""
+        [[ -n "${GHOST_COOKIE:-}" ]] && GHOST_HEADER_FLAGS+=" -H 'Cookie: ${GHOST_COOKIE}'"
+        [[ -n "${GHOST_HEADER:-}" ]] && GHOST_HEADER_FLAGS+=" -H '${GHOST_HEADER}'"
+        export GHOST_HEADER_FLAGS
+        
+        log INFO "Dynamic Ghost Session Injected mid-pipeline. New headers active."
+        return 0
+    fi
+    return 1
+}
 
 # §NEW: Comprehensive toolchain audit (shows all status at boot)
 check_all_tools() {

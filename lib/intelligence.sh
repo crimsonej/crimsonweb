@@ -165,8 +165,10 @@ phase_should_run() {
     local marker_file="${TARGET_DIR}/.phase_${phase}.done"
     if [[ -f "$marker_file" ]]; then
         # Phase already completed — ask operator whether to rerun (non-blocking)
-        # If FORCE_ALL is set, always re-run without prompting
-        if [[ "${FORCE_ALL:-false}" == "true" ]]; then
+        # If FORCE_ALL is set or Sentinel Mode is active, automatically auto-append without prompting
+        if [[ "${FORCE_ALL:-false}" == "true" || "${SENTINEL_MODE:-false}" == "true" ]]; then
+            log INFO "Auto-appending to existing results for $phase (Force/Sentinel Mode active)"
+            if [[ -f "$marker_file" ]]; then rm -f "$marker_file" 2>/dev/null || true; fi
             return 0
         fi
 
@@ -330,7 +332,7 @@ get_hardware_specs() {
 install_core_tools() {
     local distro="$1"
     local pm; pm=$(get_package_manager "$distro")
-    local tools=("jq" "curl" "git" "bc" "sqlite3" "wpscan")
+    local tools=("jq" "curl" "git" "bc" "sqlite3" "ruby-dev" "build-essential")
     
     log INFO "Installing system dependencies via ${WH}${pm}${RST}..."
     
@@ -488,11 +490,31 @@ sync_security_tools() {
 lazy_install_tool() {
     local tool="$1"
     
+    # Ensure Gem bin paths are in PATH
+    export PATH="$PATH:/usr/local/bin"
+    if [[ -d "$HOME/.local/share/gem/ruby" ]]; then
+        for gem_bin in "$HOME/.local/share/gem/ruby"/*/bin; do
+            [[ -d "$gem_bin" ]] && export PATH="$PATH:$gem_bin"
+        done
+    fi
+    
     if command -v "$tool" &>/dev/null; then
         return 0
     fi
     
     log WARN "${WH}${tool}${RST} not found. Attempting just-in-time installation..."
+    
+    # Custom installation logic for wpscan (Ruby gem)
+    if [[ "$tool" == "wpscan" ]]; then
+        log INFO "Installing wpscan via RubyGems..."
+        if sudo gem install wpscan >/dev/null 2>&1; then
+            log OK "wpscan installed successfully via gem"
+            return 0
+        else
+            log ERROR "Failed to install wpscan via gem. Ensure ruby-dev and build-essential are installed."
+            return 1
+        fi
+    fi
     
     export GOPATH="${HOME}/go"
     export PATH="${GOPATH}/bin:/usr/local/go/bin:$PATH"

@@ -197,15 +197,38 @@ main() {
     init_settings
     init_high_alert_keywords
 
-    # §SENTINEL: Ghost Session Module — Build global header injection string
-    # If operator provided -cookie or -header, all downstream tools (httpx, katana, nuclei)
-    # will inject these headers for authenticated surface scanning.
-    GHOST_HEADER_FLAGS=""
-    [[ -n "${GHOST_COOKIE:-}" ]] && GHOST_HEADER_FLAGS+=" -H 'Cookie: ${GHOST_COOKIE}'"
-    [[ -n "${GHOST_HEADER:-}" ]] && GHOST_HEADER_FLAGS+=" -H '${GHOST_HEADER}'"
-    export GHOST_HEADER_FLAGS
+    # §SENTINEL: Exploit Feedback Loop (Bridge 3)
+    # Check for an active ghost session created by CRIMSON-GATE or previous runs
+    local ghost_session_file="${BASE_DIR}/${VAULT_ROOT}/active_ghost_session.env"
+    if [[ -f "$ghost_session_file" ]]; then
+        source "$ghost_session_file" 2>/dev/null || true
+        log INFO "Bridge 3: Inherited dynamic Ghost Session from ${ghost_session_file}"
+    fi
+
+    # If operator provided -cookie or -header, or if Bridge 3/Strike loaded them,
+    # all downstream tools (httpx, katana, nuclei) will inject these headers.
+    sync_ghost_session() {
+        local ghost_env="${TARGET_DIR}/EXPLOITS/active_session.env"
+        if [[ -f "$ghost_env" ]]; then
+            source "$ghost_env" 2>/dev/null
+            log OK "Ghost Sync: Authenticated session recovered from Strike."
+        fi
+        
+        GHOST_HEADER_FLAGS=""
+        [[ -n "${GHOST_COOKIE:-}" ]] && GHOST_HEADER_FLAGS+=" -H 'Cookie: ${GHOST_COOKIE}'"
+        [[ -n "${GHOST_HEADER:-}" ]] && GHOST_HEADER_FLAGS+=" -H '${GHOST_HEADER}'"
+        export GHOST_HEADER_FLAGS
+        
+        if [[ -n "${GHOST_HEADER_FLAGS}" ]]; then
+            hud_event "+" "Ghost Session: Active Injection (${GHOST_COOKIE:0:10}...)"
+        fi
+    }
+
+    # Initial Sync
+    sync_ghost_session
+
     if [[ -n "${GHOST_HEADER_FLAGS}" ]]; then
-        log OK "Ghost Session ACTIVE: Authenticated headers will be injected into all tools."
+        log OK "Ghost Session ACTIVE: Authenticated headers will be injected into all tools (Bridge 3 propagates)."
         hud_event "+" "Ghost Session: Custom headers loaded for authenticated scanning"
     fi
 
@@ -423,15 +446,25 @@ main() {
         nohup "${SCRIPT_DIR}/lib/deep_scan.sh" "$TARGET" "${TARGET_DIR}" > /dev/null 2>&1 &
         register_pid $!
     fi
+    
+    # Final Port Normalization
+    awk -F':' '{print $1}' "${TARGET_DIR}/websites/open_ports_raw.txt" 2>/dev/null | sort -u > "${TARGET_DIR}/websites/open_ports.txt" || true
+    
     if command -v crimson_gate_main >/dev/null 2>&1; then
         crimson_gate_main || true
     fi
     phase_analyze
+    # Sync after analysis (Mantra/TruffleHog might find keys)
+    sync_ghost_session
+    
     # §MODULE 5: WAF Detection before heavy fuzzing
     detect_waf_throttle
     phase_vuln
     # §MODULE 4: API & Error Response Intelligence
     phase_api_intel
+    
+    # Final Strike syncs its own findings but we sync here for compliance
+    sync_ghost_session
     
     print_final_report
     print_loot
@@ -440,6 +473,12 @@ main() {
     if [[ -x "${SCRIPT_DIR}/lib/db_export.sh" || -f "${SCRIPT_DIR}/lib/db_export.sh" ]]; then
         log INFO "Aggregating findings into SQLite database..."
         bash "${SCRIPT_DIR}/lib/db_export.sh" "$TARGET" "$TARGET_DIR" || true
+    fi
+    
+    # ----------------------- THE FINAL STRIKE -----------------------
+    if [[ -x "${SCRIPT_DIR}/core/lethality_strike.sh" || -f "${SCRIPT_DIR}/core/lethality_strike.sh" ]]; then
+        log INFO "Executing Autonomous Lethality Post-Processor..."
+        bash "${SCRIPT_DIR}/core/lethality_strike.sh" "$TARGET" "$TARGET_DIR" "${TARGET_DIR}/spiderweb.db" || true
     fi
     
     echo ""

@@ -63,4 +63,8 @@ else
     echo "[!] No open ports detected by deep scan." >&2
 fi
 
+# The Deep-Scan-to-Main Bridge
+cat "${OUTPUT_DIR}/open_ports.txt" >> "${OUTPUT_DIR}/websites/open_ports_raw.txt" 2>/dev/null || true
+sort -u -o "${OUTPUT_DIR}/websites/open_ports_raw.txt" "${OUTPUT_DIR}/websites/open_ports_raw.txt" 2>/dev/null || true
+
 exit 0

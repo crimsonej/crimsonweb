@@ -157,8 +157,13 @@ phase_surface() {
     sed -n '1,200p' "${ck_out}" | sed 's/^/  -> /' || true
 
     # Normalize naabu output into a simple open_ports list for downstream consumption
-    if [[ -s "${out}/naabu_active_raw.txt" ]]; then
-        awk -F':' '{print $1":"$2}' "${out}/naabu_active_raw.txt" 2>/dev/null | sort -u > "${out}/open_ports_raw.txt" || true
+    touch "${out}/open_ports_raw.txt" 2>/dev/null || true
+    if [[ -s "${out}/naabu_active_raw.txt" || -s "${raw}/naabu_passive.txt" ]]; then
+        {
+            [[ -s "${out}/naabu_active_raw.txt" ]] && cat "${out}/naabu_active_raw.txt" 2>/dev/null
+            [[ -s "${raw}/naabu_passive.txt" ]] && cat "${raw}/naabu_passive.txt" 2>/dev/null
+        } | awk -F':' '{print $1":"$2}' | sort -u > "${out}/open_ports_raw.txt" || true
+        
         awk -F':' '{print $1}' "${out}/open_ports_raw.txt" 2>/dev/null | sort -u > "${out}/open_ports.txt" || true
     fi
     
@@ -213,7 +218,7 @@ phase_surface() {
             local out_file="${raw}/nmap_${safe_host}.txt"
             
             # Use connect scan (-sT) as requested for speed/compat
-            local nmap_cmd="nmap -sT -sV -sC --version-intensity 3 -p ${ports} --open ${host} -oN '${out_file}'"
+            local nmap_cmd="nmap -sT -sV -sC --version-intensity 5 -p ${ports} --open ${host} -oN '${out_file}'"
             if sudo -n true 2>/dev/null; then
                 nmap_cmd="sudo ${nmap_cmd}"
             fi

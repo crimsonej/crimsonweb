@@ -117,6 +117,7 @@ monitor_jobs() {
         SURFACE_*|SURFACE) hud_phase="SURFACE" ;;
         RECON_*|RECON)     hud_phase="RECON"   ;;
         CRAWL_*|CRAWL)     hud_phase="CRAWL"   ;;
+        ANALYZE_*|ANALYZE) hud_phase="ANALYZE" ;;
         VULNS_*|VULNS)     hud_phase="VULNS"   ;;
     esac
 
@@ -164,7 +165,7 @@ monitor_jobs() {
         local cur_loot=0
         local log_glob="${TARGET_DIR}/tools_used/"
         case "$hud_phase" in
-            RECON|CRAWL)
+            RECON|CRAWL|ANALYZE)
                 # Find the most recent mtime across all logs
                 local newest_mtime; newest_mtime=$(find "${log_glob}" -name "*.log" -newer /tmp/.spw_loot_mtime_${hud_phase} 2>/dev/null | head -n 1)
                 if [[ -n "$newest_mtime" || ! -f "/tmp/.spw_loot_count_${hud_phase}" ]]; then
@@ -185,6 +186,7 @@ monitor_jobs() {
             RECON)   progress=$(( elapsed * 100 / 120 )) ;;
             SURFACE) progress=$(( elapsed * 100 / 180 )) ;;
             CRAWL)   progress=$(( elapsed * 100 / 240 )) ;;
+            ANALYZE) progress=$(( elapsed * 100 / 360 )) ;;
             VULNS)   progress=$(( elapsed * 100 / 300 )) ;;
         esac
         [[ $progress -gt 100 ]] && progress=100

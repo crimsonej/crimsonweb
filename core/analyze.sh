@@ -142,9 +142,9 @@ phase_analyze() {
         local dl_dir="${out_dir}/js_corpus"
         local dl_dir="${out_dir}/js_corpus"
         
-        # Download unique JS files (limit to top 100 for balance)
+        # Download unique JS files (limit to top 250 for deeper analysis)
         export -f ua_rand 2>/dev/null || true
-        sort -u "$js_list" | head -n 100 | xargs -P "${THREADS}" -I {} bash -c '
+        sort -u "$js_list" | head -n 250 | xargs -P "${THREADS}" -I {} bash -c '
             url="{}"
             hash=$(printf "%s" "$url" | sha1sum | cut -d" " -f1)
             ua=$(ua_rand 2>/dev/null || echo "Mozilla/5.0")
@@ -293,23 +293,32 @@ phase_analyze() {
         log OK "No critical secrets detected in analysis phase."
     fi
 
-    # 4. ARJUN (Hidden Parameter Mining) — §FIX 4: Guard against empty/invalid input
+    # 4. ARJUN (Hidden Parameter Mining) — §FIX: Optimized Speed Filter & Live Output
     if command -v arjun &>/dev/null; then
         if [[ -s "${in_crawl}" ]]; then
             local arjun_clean="${out_dir}/arjun_sanitized.txt"
+            local arjun_fast="${out_dir}/arjun_fast_targets.txt"
+            
             sed -E 's/\[|\]//g' "${in_crawl}" | grep -E '^https?://' | sort -u > "${arjun_clean}"
             
+            # The Arjun Speed Filter: Priority Targets Only
+            grep -E "\.php|\.asp|\.jsp|\.aspx|api|v1|v2|search|query|login" "${arjun_clean}" | sort -u > "${arjun_fast}"
+            
+            # Fallback to sanitized targets if fast filter returns nothing
+            [[ ! -s "${arjun_fast}" ]] && cp "${arjun_clean}" "${arjun_fast}"
+            
             local arjun_target_count
-            arjun_target_count=$(wc -l < "${arjun_clean}" 2>/dev/null || echo 0)
+            arjun_target_count=$(wc -l < "${arjun_fast}" 2>/dev/null || echo 0)
             
             if [[ "$arjun_target_count" -gt 0 ]]; then
-                log INFO "Arjun — mining hidden parameters on ${arjun_target_count} sanitized targets..."
+                log INFO "Arjun — mining hidden parameters on ${arjun_target_count} priority targets..."
+                hud_event "*" "ANALYZE | Arjun [Targeting ${arjun_target_count} URLs]"
                 CURRENT_TOOL="arjun"
                 job_limiter
-                run_live "arjun -i '${arjun_clean}' -t ${THREADS} -oJ '${out_dir}/arjun_params.json' --stable" "${raw}/arjun.log" "ARJUN" &
+                run_live "arjun -i '${arjun_fast}' -t ${THREADS} -oJ '${out_dir}/arjun_params.json'" "${raw}/arjun.log" "ARJUN" &
                 register_batch_pid $!
             else
-                log SKIP "Arjun skipped: No valid sanitized targets found."
+                log SKIP "Arjun skipped: No valid priority targets found."
             fi
         else
             log SKIP "Arjun skipped: No input URLs found to mine."
@@ -326,5 +335,11 @@ phase_analyze() {
     hb_log "ANALYZE" "Analysis Complete: Secrets and Parameters identified. (${BCY}${CNT_PARAMS}${RST} params, ${BCY}${CNT_JS_ANALYSIS}${RST} JS scans)"
     tg_phase_summary "ANALYZE" "$TARGET" "$((CNT_PARAMS + CNT_JS_ANALYSIS))" "$(($(date +%s) - PHASE_START_TIME))"
     cp "${out_dir}/arjun_params.json" "${TARGET_DIR}/ANALYZE_results.txt" 2>/dev/null
+    
+    # Secret-Triggered High Alert
+    if [[ -s "${out_dir}/leaked_secrets.txt" ]]; then
+        run_high_alert_on_leaks 2>/dev/null || true
+    fi
+    
     phase_complete "ANALYZE"
 }

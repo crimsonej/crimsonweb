@@ -104,6 +104,24 @@ phase_vuln() {
         fi
     done
 
+    # ─── PIPELINE SYNCHRONIZATION: Bridge 1 (Arjun -> Active Scanners) ───
+    local arjun_file="${TARGET_DIR}/websites/arjun_params.json"
+    local param_urls="${TARGET_DIR}/websites/parameterized_urls.txt"
+    if [[ -s "$arjun_file" ]] && command -v jq &>/dev/null; then
+        local injected_count=0
+        while read -r url param; do
+            [[ -z "$url" || -z "$param" ]] && continue
+            echo "${url}?${param}=FUZZ" >> "$param_urls"
+            ((injected_count++))
+        done < <(jq -r 'to_entries[]? | .key as $url | (if (.value | type) == "object" then (.value.params // (.value | keys)) else .value end)[]? | "\($url) \(.)"' "$arjun_file" 2>/dev/null)
+        
+        if [[ $injected_count -gt 0 ]]; then
+            sort -u -o "$param_urls" "$param_urls" 2>/dev/null || true
+            log INFO "Bridge 1: Injected ${injected_count} hidden parameter URLs into active scanning queue."
+            echo "[+] Bridge 1: Injected ${injected_count} hidden parameter URLs into active scanning queue."
+        fi
+    fi
+
     # 1. NUCLEI (Template Attack - ENHANCED: High-value templates targeting CVEs, exposed panels, takeovers)
     if [[ -n "${NUCLEI_BIN:-}" ]]; then
         log INFO "Nuclei — High-intensity community templates with evasion (CVEs, exposure, takeovers)..."

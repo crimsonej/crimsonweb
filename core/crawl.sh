@@ -297,6 +297,11 @@ phase_crawl() {
         log INFO "Document Harvester: No document URLs found in crawl corpus."
     fi
 
+    # Protocol Starvation Fix
+    log INFO "Normalizing CRAWL corpus to prevent protocol starvation..."
+    sed -i -E '/^([0-9]{1,3}\.){3}[0-9]{1,3}(:[0-9]+)?(\/.*)?$/d' "$out_urls" 2>/dev/null || true
+    sed -i 's|^[^hH]|http://&|' "$out_urls" 2>/dev/null || true
+
     hb_log "CRAWL" "Crawl Complete: ${BGR}${CNT_URLS} unique endpoints${RST} classified. (${BCY}${CNT_JS}${RST} JS files)"
     cp "$out_urls" "${TARGET_DIR}/CRAWL_results.txt"
     phase_complete "CRAWL"

@@ -23,6 +23,10 @@ CREATE TABLE IF NOT EXISTS open_ports (host_port TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS js_files (url TEXT UNIQUE);
 CREATE TABLE IF NOT EXISTS nuclei_vulns (template TEXT, severity TEXT, url TEXT, info TEXT);
 CREATE TABLE IF NOT EXISTS leaked_secrets (leak TEXT UNIQUE);
+-- §STRATEGIST DEPENDENCIES
+CREATE TABLE IF NOT EXISTS sensitive_urls (url TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS api_endpoints (url TEXT UNIQUE);
+CREATE TABLE IF NOT EXISTS validated_bypasses (bypass TEXT UNIQUE);
 EOF
 
 echo "[*] Exporting results to SQLite ($DB_FILE)..."
@@ -71,3 +75,47 @@ if [[ -f "${TARGET_DIR}/vulnerabilities/nuclei_results.json" ]] && command -v jq
         sqlite3 "$DB_FILE" "INSERT INTO nuclei_vulns (template, severity, url, info) VALUES ('${template}', '${severity}', '${url}', '${info}');"
     done
 fi
+
+# 6. Sensitive URLs
+if [[ -s "${TARGET_DIR}/websites/sensitive_urls.txt" ]]; then
+    while read -r url; do
+        [[ -z "$url" ]] && continue
+        sqlite3 "$DB_FILE" "INSERT OR IGNORE INTO sensitive_urls (url) VALUES ('${url}');"
+    done < "${TARGET_DIR}/websites/sensitive_urls.txt"
+fi
+
+# 7. API Endpoints
+if [[ -s "${TARGET_DIR}/websites/api_endpoints.txt" ]]; then
+    while read -r url; do
+        [[ -z "$url" ]] && continue
+        sqlite3 "$DB_FILE" "INSERT OR IGNORE INTO api_endpoints (url) VALUES ('${url}');"
+    done < "${TARGET_DIR}/websites/api_endpoints.txt"
+fi
+
+# 8. Validated Auth Bypasses (Unified from Keymaster and Crimson-Gate EXPLOITS)
+VAULT_PATH="$(dirname "$TARGET_DIR")"
+for bypass_file in "${TARGET_DIR}/vulnerabilities/validated_auth_bypasses.txt" "${VAULT_PATH}/EXPLOITS/auth_bypass_success.txt"; do
+    if [[ -s "$bypass_file" ]]; then
+        while read -r bypass; do
+            [[ -z "$bypass" ]] && continue
+            safe_bypass=$(echo "$bypass" | sed "s/'/''/g")
+            sqlite3 "$DB_FILE" "INSERT OR IGNORE INTO validated_bypasses (bypass) VALUES ('${safe_bypass}');"
+        done < "$bypass_file"
+    fi
+done
+
+# 9. Shadow Keys (Merged into leaked_secrets)
+if [[ -s "${TARGET_DIR}/intelligence/shadow_keys.txt" ]]; then
+    while read -r leak; do
+        [[ -z "$leak" ]] && continue
+        safe_leak=$(echo "$leak" | sed "s/'/''/g")
+        sqlite3 "$DB_FILE" "INSERT OR IGNORE INTO leaked_secrets (leak) VALUES ('${safe_leak}');"
+    done < "${TARGET_DIR}/intelligence/shadow_keys.txt"
+fi
+
+# ─── PIPELINE SYNCHRONIZATION: Bridge 4 (The Strategist) ───
+if [[ -x "$(dirname "$0")/../core/strategist.sh" ]]; then
+    "$(dirname "$0")/../core/strategist.sh" "$TARGET" "$TARGET_DIR" "$DB_FILE"
+fi
+
+echo "[✓] Database export complete."
