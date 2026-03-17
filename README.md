@@ -85,3 +85,4 @@ Actively developed (v3.x series as of March 2026).
 
 # ⚖️ Disclaimer
 CrimsonWeb is intended for authorized security auditing and bug bounty hunting only. I assumes no liability for misuse or damage caused by this tool. Always act within the bounds of the law and the specific program's rules of engagement
+# crimsonweb
